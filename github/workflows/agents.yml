@@ -1,0 +1,73 @@
+name: AI Without Hype — brouillons
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  brouillons:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Créer les brouillons avec les agents IA
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.8-flash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.error
+          import urllib.request
+
+          key = os.environ.get('GEMINI_API_KEY', '').strip()
+          model = os.environ.get('GEMINI_MODEL', 'gemini-3.8-flash')
+          if not key:
+              sys.exit('Erreur : le secret GEMINI_API_KEY est absent.')
+          if not re.fullmatch(r'[a-zA-Z0-9._-]+', model):
+              sys.exit('Erreur : nom de modèle invalide.')
+
+          def agent(prompt):
+              body = json.dumps({
+                  'contents': [{'parts': [{'text': prompt}]}],
+                  'generationConfig': {'temperature': 0.4, 'maxOutputTokens': 4096},
+              }).encode('utf-8')
+              req = urllib.request.Request(
+                  'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
+                  data=body,
+                  headers={'Content-Type': 'application/json', 'x-goog-api-key': key},
+                  method='POST',
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=90) as response:
+                      data = json.load(response)
+              except urllib.error.HTTPError as exc:
+                  sys.exit('Erreur API IA (HTTP ' + str(exc.code) + '). Vérifie le modèle, le quota gratuit et le secret.')
+              except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+                  sys.exit('Erreur de connexion ou de réponse API IA. Réessaie plus tard.')
+              try:
+                  parts = data['candidates'][0]['content']['parts']
+                  text = '\n'.join(p.get('text', '') for p in parts if p.get('text'))
+              except (KeyError, IndexError, TypeError):
+                  sys.exit('Réponse IA vide ou bloquée. Aucun brouillon créé.')
+              if not text.strip():
+                  sys.exit('Réponse IA vide. Aucun brouillon créé.')
+              return text.strip()
+
+          ideas = agent('''Tu es l'agent éditorial d'AI Without Hype. Propose quatre idées différentes et intemporelles, sans actualité, pour aider des indépendants et petites entreprises à mieux gérer emails, devis et organisation avec l'IA. Deux idées en français et deux en anglais. Pas de prix, chiffres, marques, actualités, liens, promesses de résultats ou données sensibles. Ajoute des précautions de confidentialité et de vérification humaine. Réponds de façon concise.''')
+          drafts = agent('''Tu es l'agent rédacteur d'AI Without Hype. À partir des idées suivantes, rédige exactement quatre publications : deux en français, deux en anglais. Chaque post doit faire au plus 250 caractères, être concret, clair et différent. Pas de hashtags, URL, prix, chiffres, marque, affirmation d'expérience personnelle, garantie, conseil juridique ou financier, ni de données sensibles. Ne prétends pas avoir testé un outil. Évite le démarchage et les promesses exagérées. Rends uniquement un tableau JSON de quatre objets avec les clés language (FR ou EN) et text. Aucun autre texte.\n\nIdées :\n''' + ideas)
+          cleaned = re.sub(r'^```(?:json)?\s*|\s*```$', '', drafts.strip(), flags=re.I)
+          try:
+              posts = json.loads(cleaned)
+          except json.JSONDecodeError:
+              sys.exit('Format des brouillons incorrect. Aucun fichier créé ; relance le workflow.')
+          if not isinstance(posts, list) or len(posts) != 4:
+              sys.exit('Nombre de brouillons incorrect. Aucun fichier créé.')
+          if any(not isinstance(p, dict) or p.get('language') not in ('FR', 'EN') or not isinstance(p.get('text'), str) or not p['text'].strip() or len(p['text']) > 250 or re.search(r'https?://|www\.', p['text'], re.I) for p in posts):
+              sys.exit('Un brouillon ne respecte pas les règles de format. Aucun fichier créé.')
+          if [p['language'] for p in posts].count('FR') != 2 or [p['language'] for p in posts].count('EN') != 2:
+              
